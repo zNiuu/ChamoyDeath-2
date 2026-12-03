@@ -18,12 +18,13 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class AnimalRavagerListener implements Listener {
 
-    private static final double CHANCE_REEMPLAZO = 0.20;
+    private static final double CHANCE_REEMPLAZO = 0.40;
 
     @EventHandler
     public void onAnimalSpawn(CreatureSpawnEvent event) {
         if (event.getSpawnReason() != CreatureSpawnEvent.SpawnReason.NATURAL) return;
         if (!(event.getEntity() instanceof Animals)) return;
+        if (event.getEntityType() == EntityType.HOGLIN) return;
 
         if (ThreadLocalRandom.current().nextDouble() >= CHANCE_REEMPLAZO) return;
 
@@ -33,8 +34,8 @@ public class AnimalRavagerListener implements Listener {
                 .spawnEntity(event.getLocation(), EntityType.RAVAGER);
 
         ravager.addPotionEffect(new PotionEffect(
-                PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, 1, false, false, false));
+                PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, 2, false, false, false));
         ravager.addPotionEffect(new PotionEffect(
-                PotionEffectType.SPEED, PotionEffect.INFINITE_DURATION, 1, false, false, false));
+                PotionEffectType.SPEED, PotionEffect.INFINITE_DURATION, 2, false, false, false));
     }
 }

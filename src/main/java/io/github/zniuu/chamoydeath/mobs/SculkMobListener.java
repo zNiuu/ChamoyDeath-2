@@ -1,6 +1,7 @@
 package io.github.zniuu.chamoydeath.mobs;
 
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -28,6 +29,7 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.inventory.ItemStack;
+import io.github.zniuu.chamoydeath.missions.MisionManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -46,10 +48,12 @@ public class SculkMobListener implements Listener {
 
     private final JavaPlugin plugin;
     private final SculkMobManager sculkMobManager;
+    private final MisionManager misionManager;
 
-    public SculkMobListener(JavaPlugin plugin, SculkMobManager sculkMobManager) {
+    public SculkMobListener(JavaPlugin plugin, SculkMobManager sculkMobManager, MisionManager misionManager) {
         this.plugin = plugin;
         this.sculkMobManager = sculkMobManager;
+        this.misionManager = misionManager;
     }
 
     // ---------- Reemplazo natural (25%) ----------
@@ -72,11 +76,20 @@ public class SculkMobListener implements Listener {
         if (!(event.getEntity() instanceof Mob origen)) return;
         if (sculkMobManager.getTipo(origen).isEmpty()) return;
         if (!(event.getTarget() instanceof Player jugador)) return;
+        // Sin este filtro, setTarget() de abajo se salta el chequeo de GameMode que la
+        // IA vanilla sí hace, y los mobs terminan disparándole a gente en spectator/creativo.
+        if (jugador.getGameMode() == GameMode.SPECTATOR || jugador.getGameMode() == GameMode.CREATIVE) return;
 
         for (Entity cercano : origen.getNearbyEntities(RADIO_RESONANCIA, RADIO_RESONANCIA, RADIO_RESONANCIA)) {
             if (!(cercano instanceof Mob otroMob)) continue;
             if (sculkMobManager.getTipo(otroMob).isEmpty()) continue;
             if (otroMob.getTarget() instanceof Player) continue; // ya tiene objetivo
+            // El radio debe medirse desde el JUGADOR, no solo desde el mob que detectó.
+            // Si no, la distancia se "encadena": un mob a 16 bloques del jugador puede
+            // contagiar a otro 20 bloques más allá, y ese termina atacando desde +30
+            // bloques de distancia real.
+            if (otroMob.getLocation().distanceSquared(jugador.getLocation())
+                    > RADIO_RESONANCIA * (double) RADIO_RESONANCIA) continue;
 
             otroMob.setTarget(jugador); // sin sonido, es una llamada directa a la API
         }
@@ -95,6 +108,11 @@ public class SculkMobListener implements Listener {
         if (ThreadLocalRandom.current().nextDouble() < tipo.getDropChance()) {
             ItemStack drop = sculkMobManager.construirDropItem(tipo);
             if (drop != null) event.getDrops().add(drop);
+        }
+
+        Player killer = entidad.getKiller();
+        if (killer != null) {
+            misionManager.incrementarKillSculk(killer, tipo);
         }
 
         if (tipo == SculkMobType.SCULK_ZOMBIE) {
@@ -174,6 +192,16 @@ public class SculkMobListener implements Listener {
             return;
         }
 
+        // Inmunidad de Sculk Spider y Sculk Creeper a flechas.
+        if (damagerRaw instanceof Arrow
+                && victimRaw instanceof LivingEntity victimaFlechaInmune
+                && sculkMobManager.getTipo(victimaFlechaInmune)
+                .filter(t -> t == SculkMobType.SCULK_SPIDER || t == SculkMobType.SCULK_CREEPER)
+                .isPresent()) {
+            event.setCancelled(true);
+            return;
+        }
+
         // Mordida del Sculk Spider: darkness + chance de telarañas.
         if (damagerRaw instanceof LivingEntity spider
                 && victimRaw instanceof LivingEntity mordido
@@ -218,15 +246,20 @@ public class SculkMobListener implements Listener {
             victimaFlecha.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 100, 0, false, false));
         }
 
-        // Explosión de CUALQUIER creeper: Instant Damage IV a quien la reciba.
+        // Explosión de Sculk Creeper: Instant Damage IV + aturdimiento (darkness + lentitud).
+        // Los creepers normales quedan con su explosión de siempre, sin este extra.
+        // Excepción: Sculk Spider y Sculk Creeper son inmunes (sin fuego amigo entre ellos).
         if (damagerRaw instanceof Creeper creeperExplota
                 && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
-                && victimRaw instanceof LivingEntity victimaExplosion) {
+                && victimRaw instanceof LivingEntity victimaExplosion
+                && sculkMobManager.getTipo(creeperExplota).filter(t -> t == SculkMobType.SCULK_CREEPER).isPresent()) {
 
-            victimaExplosion.addPotionEffect(new PotionEffect(PotionEffectType.INSTANT_DAMAGE, 1, 3, false, false));
+            boolean victimaInmune = sculkMobManager.getTipo(victimaExplosion)
+                    .filter(t -> t == SculkMobType.SCULK_SPIDER || t == SculkMobType.SCULK_CREEPER)
+                    .isPresent();
 
-            // Si además es Sculk Creeper: efecto de "aturdimiento" (darkness + lentitud).
-            if (sculkMobManager.getTipo(creeperExplota).filter(t -> t == SculkMobType.SCULK_CREEPER).isPresent()) {
+            if (!victimaInmune) {
+                victimaExplosion.addPotionEffect(new PotionEffect(PotionEffectType.INSTANT_DAMAGE, 1, 3, false, false));
                 victimaExplosion.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 100, 0, false, false));
                 victimaExplosion.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 100, 1, false, false));
             }
@@ -334,16 +367,6 @@ public class SculkMobListener implements Listener {
         }
     }
 
-    /**
-     * Daño "verdadero" que ignora armadura y sus encantamientos, igual que el Sonic
-     * Boom real del Warden (solo lo reduce la Resistencia, nunca la armadura).
-     * Usamos el DamageType.SONIC_BOOM vanilla a través de DamageSource en vez de
-     * armar el EntityDamageByEntityEvent a mano: el constructor viejo basado en
-     * Map<DamageModifier,...> está deprecado y en Paper 1.21.5 tira NullPointerException
-     * al construirse (bug conocido de esa API vieja). Con DamageSource, el propio juego
-     * ya ignora la armadura y aplica la reducción de Resistencia como corresponde,
-     * y el evento se dispara normal para que lo vean otros plugins y el indicador de daño.
-     */
     private void aplicarDañoVerdadero(LivingEntity victima, Entity causante, double daño) {
         DamageSource fuente = DamageSource.builder(DamageType.SONIC_BOOM)
                 .withCausingEntity(causante)

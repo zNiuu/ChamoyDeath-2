@@ -17,13 +17,19 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
 
+/**
+ * Tormenta global: una sola tormenta activa para todo el servidor.
+ * La lluvia/truenos solo se aplican físicamente en los mundos Overworld
+ * (Environment.NORMAL), pero el estado, la bossbar, los mensajes y el
+ * bloqueo de sueño afectan a todos los jugadores sin importar en qué
+ * mundo/dimensión estén (Nether, End, etc).
+ */
 public class StormManager {
 
     private final JavaPlugin plugin;
-    private final Map<World, StormState> tormentasActivas = new HashMap<>();
+    private StormState estadoActual;
 
     public StormManager(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -36,37 +42,49 @@ public class StormManager {
         BukkitTask tarea;
     }
 
-    public boolean hayTormentaActiva(World world) {
-        return tormentasActivas.containsKey(world);
+    public boolean hayTormentaActiva() {
+        return estadoActual != null;
     }
 
-    public void iniciarOSumarTormenta(World world, int nuevaDuracionSegundos) {
-        StormState estado = tormentasActivas.get(world);
+    private List<World> obtenerMundosNormales() {
+        return Bukkit.getWorlds().stream()
+                .filter(w -> w.getEnvironment() == World.Environment.NORMAL)
+                .toList();
+    }
 
+    public void iniciarOSumarTormenta(int nuevaDuracionSegundos) {
         reproducirSonidoInicioTormenta();
 
-        if (estado != null) {
-            estado.restanteSegundos += nuevaDuracionSegundos;
-            estado.totalSegundos = estado.restanteSegundos;
+        List<World> mundosNormales = obtenerMundosNormales();
 
-            int duracionTicks = estado.restanteSegundos * 20;
-            world.setWeatherDuration(duracionTicks);
-            world.setThunderDuration(duracionTicks);
+        if (estadoActual != null) {
+            estadoActual.restanteSegundos += nuevaDuracionSegundos;
+            estadoActual.totalSegundos = estadoActual.restanteSegundos;
+
+            int duracionTicks = estadoActual.restanteSegundos * 20;
+            for (World mundo : mundosNormales) {
+                mundo.setStorm(true);
+                mundo.setThundering(true);
+                mundo.setWeatherDuration(duracionTicks);
+                mundo.setThunderDuration(duracionTicks);
+            }
 
             Title stormTitle = Title.title(
                     Component.text("Cʜᴀᴍᴏʏ Rᴀɪɴ"),
-                    Component.text("+" + formatearTiempo(nuevaDuracionSegundos) + " (" + formatearTiempo(estado.restanteSegundos) + ")"),
+                    Component.text("+" + formatearTiempo(nuevaDuracionSegundos) + " (" + formatearTiempo(estadoActual.restanteSegundos) + ")"),
                     Title.Times.times(Duration.ofMillis(500), Duration.ofSeconds(3), Duration.ofMillis(500))
             );
             for (Player online : Bukkit.getOnlinePlayers()) {
                 online.showTitle(stormTitle);
             }
         } else {
-            world.setStorm(true);
-            world.setThundering(true);
             int duracionTicks = nuevaDuracionSegundos * 20;
-            world.setWeatherDuration(duracionTicks);
-            world.setThunderDuration(duracionTicks);
+            for (World mundo : mundosNormales) {
+                mundo.setStorm(true);
+                mundo.setThundering(true);
+                mundo.setWeatherDuration(duracionTicks);
+                mundo.setThunderDuration(duracionTicks);
+            }
 
             Title stormTitle = Title.title(
                     Component.text("Cʜᴀᴍᴏʏ Rᴀɪɴ"),
@@ -91,19 +109,22 @@ public class StormManager {
                 online.showBossBar(nuevoEstado.bossBar);
             }
 
-            tormentasActivas.put(world, nuevoEstado);
+            estadoActual = nuevoEstado;
 
             nuevoEstado.tarea = new BukkitRunnable() {
                 @Override
                 public void run() {
-                    StormState actual = tormentasActivas.get(world);
+                    StormState actual = estadoActual;
                     if (actual == null) {
                         this.cancel();
                         return;
                     }
 
-                    if (actual.restanteSegundos <= 0 || !world.hasStorm()) {
-                        finalizarTormenta(world);
+                    List<World> normales = obtenerMundosNormales();
+                    boolean sigueTormentando = normales.isEmpty() || normales.stream().anyMatch(World::hasStorm);
+
+                    if (actual.restanteSegundos <= 0 || !sigueTormentando) {
+                        finalizarTormenta();
                         this.cancel();
                         return;
                     }
@@ -111,14 +132,18 @@ public class StormManager {
                     actual.bossBar.name(Component.text("Cʜᴀᴍᴏʏ Rᴀɪɴ - " + formatearTiempo(actual.restanteSegundos)));
                     actual.bossBar.progress(Math.max(0f, Math.min(1f, (float) actual.restanteSegundos / actual.totalSegundos)));
 
-                    for (Monster mob : world.getEntitiesByClass(Monster.class)) {
-                        if (mob instanceof Creeper) {
-                            continue;
-                        }
+                    // El efecto de la tormenta sobre los mobs aplica en todos los mundos,
+                    // no solo en los que tienen clima (así también pega en Nether/End).
+                    for (World mundo : Bukkit.getWorlds()) {
+                        for (Monster mob : mundo.getEntitiesByClass(Monster.class)) {
+                            if (mob instanceof Creeper) {
+                                continue;
+                            }
 
-                        mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, 0, false, false));
-                        mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, PotionEffect.INFINITE_DURATION, 0, false, false));
-                        mob.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, PotionEffect.INFINITE_DURATION, 0, false, false));
+                            mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, 1, false, false));
+                            mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, PotionEffect.INFINITE_DURATION, 1, false, false));
+                            mob.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, PotionEffect.INFINITE_DURATION, 1, false, false));
+                        }
                     }
 
                     actual.restanteSegundos--;
@@ -127,12 +152,14 @@ public class StormManager {
         }
     }
 
-    public void finalizarTormenta(World world) {
-        StormState estado = tormentasActivas.get(world);
-        if (estado == null) return;
+    public void finalizarTormenta() {
+        if (estadoActual == null) return;
+        StormState estado = estadoActual;
 
-        world.setStorm(false);
-        world.setThundering(false);
+        for (World mundo : obtenerMundosNormales()) {
+            mundo.setStorm(false);
+            mundo.setThundering(false);
+        }
 
         if (estado.tarea != null) {
             estado.tarea.cancel();
@@ -145,7 +172,7 @@ public class StormManager {
 
         reproducirSonidoFinTormenta();
 
-        tormentasActivas.remove(world);
+        estadoActual = null;
     }
 
     private void reproducirSonidoInicioTormenta() {
@@ -174,9 +201,8 @@ public class StormManager {
     }
 
     public void mostrarBossBarSiHay(Player player) {
-        StormState estado = tormentasActivas.get(player.getWorld());
-        if (estado != null) {
-            player.showBossBar(estado.bossBar);
+        if (estadoActual != null) {
+            player.showBossBar(estadoActual.bossBar);
         }
     }
 

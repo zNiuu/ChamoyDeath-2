@@ -106,10 +106,10 @@ public class DeathBanListener implements Listener {
                     online.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 100, 1, false, false));
                 }
 
-                int minSegundos = 30 * 60;
-                int maxSegundos = 60 * 60;
+                int minSegundos = 60 * 60;
+                int maxSegundos = 120 * 60;
                 int duracion = ThreadLocalRandom.current().nextInt(minSegundos, maxSegundos + 1);
-                stormManager.iniciarOSumarTormenta(player.getWorld(), duracion);
+                stormManager.iniciarOSumarTormenta(duracion);
             }
         }.runTaskLater(plugin, 100L);
     }

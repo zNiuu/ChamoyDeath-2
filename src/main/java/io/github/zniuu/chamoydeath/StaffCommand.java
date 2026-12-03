@@ -1,6 +1,10 @@
 package io.github.zniuu.chamoydeath;
 
+import io.github.zniuu.chamoydeath.boss.BossManager;
+import io.github.zniuu.chamoydeath.boss.WardenBossFightManager;
 import io.github.zniuu.chamoydeath.items.GiveGUI;
+import io.github.zniuu.chamoydeath.mobs.NetherMobManager;
+import io.github.zniuu.chamoydeath.mobs.NetherMobType;
 import io.github.zniuu.chamoydeath.mobs.SculkMobManager;
 import io.github.zniuu.chamoydeath.mobs.SculkMobType;
 import io.github.zniuu.chamoydeath.ranks.Rank;
@@ -10,7 +14,7 @@ import io.github.zniuu.chamoydeath.teams.TeamManager;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.World;
+import org.bukkit.Location;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -28,14 +32,21 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
     private final StormManager stormManager;
     private final TeamManager teamManager;
     private final RankManager rankManager;
+    private final BossManager bossManager;
+    private final WardenBossFightManager wardenBossFightManager;
     private final SculkMobManager sculkMobManager;
+    private final NetherMobManager netherMobManager;
 
     public StaffCommand(StormManager stormManager, TeamManager teamManager, RankManager rankManager,
-                        SculkMobManager sculkMobManager) {
+                        BossManager bossManager, WardenBossFightManager wardenBossFightManager,
+                        SculkMobManager sculkMobManager, NetherMobManager netherMobManager) {
         this.stormManager = stormManager;
         this.teamManager = teamManager;
         this.rankManager = rankManager;
+        this.bossManager = bossManager;
+        this.wardenBossFightManager = wardenBossFightManager;
         this.sculkMobManager = sculkMobManager;
+        this.netherMobManager = netherMobManager;
     }
 
     @Override
@@ -55,6 +66,7 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
             case "team" -> handleTeam(sender, args);
             case "rank" -> handleRank(sender, args);
             case "give" -> handleGive(sender);
+            case "boss" -> handleBoss(sender, args);
             case "summon" -> handleSummon(sender, args);
             default -> sendHelp(sender);
         }
@@ -76,8 +88,16 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
                 .append(Component.text(" - Asigna un rango a un jugador", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("/staff give", NamedTextColor.YELLOW)
                 .append(Component.text(" - Abre la GUI para darte ítems especiales", NamedTextColor.GRAY)));
+        sender.sendMessage(Component.text("/staff boss spawn " + BossManager.BOSS_NAME, NamedTextColor.YELLOW)
+                .append(Component.text(" - Invoca al boss", NamedTextColor.GRAY)));
+        sender.sendMessage(Component.text("/staff boss kill " + BossManager.BOSS_NAME, NamedTextColor.YELLOW)
+                .append(Component.text(" - Elimina al boss activo", NamedTextColor.GRAY)));
+        sender.sendMessage(Component.text("/staff boss resetcooldown <jugador>", NamedTextColor.YELLOW)
+                .append(Component.text(" - Le quita el cooldown de la boss fight a un jugador", NamedTextColor.GRAY)));
+        sender.sendMessage(Component.text("/staff boss stopfights", NamedTextColor.YELLOW)
+                .append(Component.text(" - Detiene a la fuerza todas las boss fights activas (por bugs)", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("/staff summon <mob>", NamedTextColor.YELLOW)
-                .append(Component.text(" - Invoca un mob sculk cerca tuyo", NamedTextColor.GRAY)));
+                .append(Component.text(" - Invoca un mob sculk en tu ubicación", NamedTextColor.GRAY)));
     }
 
     private void handleChamoyRain(CommandSender sender, String[] args) {
@@ -85,8 +105,6 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Uso: /staff chamoyrain <on <minutos>|off>", NamedTextColor.GRAY));
             return;
         }
-
-        World world = (sender instanceof Player p) ? p.getWorld() : Bukkit.getWorlds().get(0);
 
         if (args[1].equalsIgnoreCase("on")) {
             if (args.length < 3) {
@@ -107,17 +125,17 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
                 return;
             }
 
-            stormManager.iniciarOSumarTormenta(world, minutos * 60);
+            stormManager.iniciarOSumarTormenta(minutos * 60);
             sender.sendMessage(Component.text("Tormenta activada/extendida por " + minutos + " minutos.", NamedTextColor.GRAY));
             return;
         }
 
         if (args[1].equalsIgnoreCase("off")) {
-            if (!stormManager.hayTormentaActiva(world)) {
-                sender.sendMessage(Component.text("No hay ninguna tormenta activa en este mundo.", NamedTextColor.GRAY));
+            if (!stormManager.hayTormentaActiva()) {
+                sender.sendMessage(Component.text("No hay ninguna tormenta activa.", NamedTextColor.GRAY));
                 return;
             }
-            stormManager.finalizarTormenta(world);
+            stormManager.finalizarTormenta();
             return;
         }
 
@@ -215,6 +233,79 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
         GiveGUI.abrir(player);
     }
 
+    private void handleBoss(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            sender.sendMessage(Component.text(
+                    "Uso: /staff boss <spawn|kill> " + BossManager.BOSS_NAME + "|resetcooldown <jugador>|stopfights",
+                    NamedTextColor.GRAY));
+            return;
+        }
+
+        if (args[1].equalsIgnoreCase("resetcooldown")) {
+            if (args.length < 3) {
+                sender.sendMessage(Component.text("Uso: /staff boss resetcooldown <jugador>", NamedTextColor.GRAY));
+                return;
+            }
+
+            Player target = Bukkit.getPlayer(args[2]);
+            if (target == null) {
+                sender.sendMessage(Component.text("Ese jugador no está online.", NamedTextColor.RED));
+                return;
+            }
+
+            wardenBossFightManager.quitarCooldown(target.getUniqueId());
+            sender.sendMessage(Component.text(
+                    "Le quitaste el cooldown de la boss fight a " + target.getName() + ".", NamedTextColor.DARK_AQUA));
+            target.sendMessage(Component.text(
+                    "Un staff te quitó el cooldown de la boss fight, ya podés volver a iniciarla.", NamedTextColor.DARK_AQUA));
+            return;
+        }
+
+        if (args[1].equalsIgnoreCase("stopfights")) {
+            int detenidas = wardenBossFightManager.detenerTodasLasFights();
+            sender.sendMessage(detenidas > 0
+                    ? Component.text("Se detuvieron " + detenidas + " boss fight(s) activa(s).", NamedTextColor.DARK_AQUA)
+                    : Component.text("No había ninguna boss fight activa.", NamedTextColor.GRAY));
+            return;
+        }
+
+        if (args.length < 3) {
+            sender.sendMessage(Component.text("Uso: /staff boss <spawn|kill> " + BossManager.BOSS_NAME, NamedTextColor.GRAY));
+            return;
+        }
+
+        String nombre = args[2];
+        if (!nombre.equalsIgnoreCase(BossManager.BOSS_NAME)) {
+            sender.sendMessage(Component.text("Ese boss no existe.", NamedTextColor.RED));
+            return;
+        }
+
+        if (args[1].equalsIgnoreCase("spawn")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(Component.text("Este comando solo puede usarse en el juego.", NamedTextColor.RED));
+                return;
+            }
+            Location loc = player.getLocation();
+            boolean ok = bossManager.spawnWarden(loc) != null;
+            sender.sendMessage(ok
+                    ? Component.text(BossManager.BOSS_NAME + " invocado.", NamedTextColor.DARK_AQUA)
+                    : Component.text("Ya hay un " + BossManager.BOSS_NAME + " activo en esta dimensión.", NamedTextColor.RED));
+            return;
+        }
+
+        if (args[1].equalsIgnoreCase("kill")) {
+            boolean ok = bossManager.killBoss(nombre);
+            sender.sendMessage(ok
+                    ? Component.text(BossManager.BOSS_NAME + " eliminado.", NamedTextColor.GRAY)
+                    : Component.text("No hay ningún " + BossManager.BOSS_NAME + " activo.", NamedTextColor.RED));
+            return;
+        }
+
+        sender.sendMessage(Component.text(
+                "Uso: /staff boss <spawn|kill> " + BossManager.BOSS_NAME + "|resetcooldown <jugador>|stopfights",
+                NamedTextColor.GRAY));
+    }
+
     private void handleSummon(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage(Component.text("Este comando solo puede usarse en el juego.", NamedTextColor.RED));
@@ -222,21 +313,30 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args.length < 2) {
-            sender.sendMessage(Component.text(
-                    "Uso: /staff summon <sculk_spider|sculk_zombie|sculk_creeper|sculk_skeleton>", NamedTextColor.GRAY));
+            sender.sendMessage(Component.text("Uso: /staff summon <mob>", NamedTextColor.GRAY));
             return;
         }
 
-        Optional<SculkMobType> tipoOpt = SculkMobType.fromComandoNombre(args[1]);
-        if (tipoOpt.isEmpty()) {
-            sender.sendMessage(Component.text(
-                    "Mob inválido. Usa: sculk_spider, sculk_zombie, sculk_creeper o sculk_skeleton.", NamedTextColor.RED));
+        Optional<SculkMobType> sculkOpt = SculkMobType.fromComandoNombre(args[1]);
+        if (sculkOpt.isPresent()) {
+            sculkMobManager.invocar(player.getLocation(), sculkOpt.get());
+            sender.sendMessage(Component.text(sculkOpt.get().getDisplayName() + " invocado.", NamedTextColor.DARK_AQUA));
             return;
         }
 
-        SculkMobType tipo = tipoOpt.get();
-        sculkMobManager.invocar(player.getLocation(), tipo);
-        sender.sendMessage(Component.text("Invocado " + tipo.getDisplayName() + " cerca tuyo.", NamedTextColor.GREEN));
+        Optional<NetherMobType> netherOpt = NetherMobType.fromComandoNombre(args[1]);
+        if (netherOpt.isPresent()) {
+            netherMobManager.invocar(player.getLocation(), netherOpt.get());
+            sender.sendMessage(Component.text(netherOpt.get().getDisplayName() + " invocado.", NamedTextColor.DARK_AQUA));
+            return;
+        }
+
+        String opciones = Arrays.stream(SculkMobType.values()).map(SculkMobType::getComandoNombre)
+                .collect(Collectors.joining(", "))
+                + ", "
+                + Arrays.stream(NetherMobType.values()).map(NetherMobType::getComandoNombre).collect(Collectors.joining(", "));
+
+        sender.sendMessage(Component.text("Mob inválido. Opciones: " + opciones, NamedTextColor.RED));
     }
 
     @Override
@@ -244,7 +344,7 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
         List<String> completions = new ArrayList<>();
 
         if (args.length == 1) {
-            completions.addAll(Arrays.asList("chamoyrain", "team", "rank", "give", "summon"));
+            completions.addAll(Arrays.asList("chamoyrain", "team", "rank", "give", "boss", "summon"));
         } else if (args.length == 2) {
             if (args[0].equalsIgnoreCase("chamoyrain")) {
                 completions.addAll(Arrays.asList("on", "off"));
@@ -252,8 +352,11 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
                 completions.addAll(Arrays.asList("join", "list"));
             } else if (args[0].equalsIgnoreCase("rank")) {
                 completions.add("give");
+            } else if (args[0].equalsIgnoreCase("boss")) {
+                completions.addAll(Arrays.asList("spawn", "kill", "resetcooldown", "stopfights"));
             } else if (args[0].equalsIgnoreCase("summon")) {
                 for (SculkMobType tipo : SculkMobType.values()) completions.add(tipo.getComandoNombre());
+                for (NetherMobType tipo : NetherMobType.values()) completions.add(tipo.getComandoNombre());
             }
         } else if (args.length == 3 && args[0].equalsIgnoreCase("team") && args[1].equalsIgnoreCase("join")) {
             completions.addAll(teamManager.getAllTeams().stream()
@@ -261,6 +364,11 @@ public class StaffCommand implements CommandExecutor, TabCompleter {
                     .collect(Collectors.toList()));
         } else if (args.length == 3 && args[0].equalsIgnoreCase("rank") && args[1].equalsIgnoreCase("give")) {
             for (Rank rank : Rank.values()) completions.add(rank.getDisplayName());
+        } else if (args.length == 3 && args[0].equalsIgnoreCase("boss")
+                && (args[1].equalsIgnoreCase("spawn") || args[1].equalsIgnoreCase("kill"))) {
+            completions.add(BossManager.BOSS_NAME);
+        } else if (args.length == 3 && args[0].equalsIgnoreCase("boss") && args[1].equalsIgnoreCase("resetcooldown")) {
+            Bukkit.getOnlinePlayers().forEach(p -> completions.add(p.getName()));
         } else if (args.length == 4 && args[0].equalsIgnoreCase("team") && args[1].equalsIgnoreCase("join")) {
             Bukkit.getOnlinePlayers().forEach(p -> completions.add(p.getName()));
         } else if (args.length == 4 && args[0].equalsIgnoreCase("rank") && args[1].equalsIgnoreCase("give")) {

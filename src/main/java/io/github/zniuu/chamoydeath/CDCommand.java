@@ -1,5 +1,6 @@
 package io.github.zniuu.chamoydeath;
 
+import io.github.zniuu.chamoydeath.boss.WardenBossFightManager;
 import io.github.zniuu.chamoydeath.chat.ChatMode;
 import io.github.zniuu.chamoydeath.chat.ChatModeManager;
 import net.kyori.adventure.text.Component;
@@ -17,9 +18,11 @@ import java.util.List;
 public class CDCommand implements CommandExecutor, TabCompleter {
 
     private final ChatModeManager chatModeManager;
+    private final WardenBossFightManager wardenBossFightManager;
 
-    public CDCommand(ChatModeManager chatModeManager) {
+    public CDCommand(ChatModeManager chatModeManager, WardenBossFightManager wardenBossFightManager) {
         this.chatModeManager = chatModeManager;
+        this.wardenBossFightManager = wardenBossFightManager;
     }
 
     @Override
@@ -29,8 +32,18 @@ public class CDCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
+        if (args.length < 1) {
+            player.sendMessage(Component.text("Uso: /cd <chat <global|team>|wardenboss>", NamedTextColor.YELLOW));
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("wardenboss")) {
+            wardenBossFightManager.iniciarFight(player);
+            return true;
+        }
+
         if (args.length < 2 || !args[0].equalsIgnoreCase("chat")) {
-            player.sendMessage(Component.text("Uso: /cd chat <global|team>", NamedTextColor.YELLOW));
+            player.sendMessage(Component.text("Uso: /cd <chat <global|team>|wardenboss>", NamedTextColor.YELLOW));
             return true;
         }
 
@@ -52,7 +65,7 @@ public class CDCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> completions = new ArrayList<>();
-        if (args.length == 1) completions.add("chat");
+        if (args.length == 1) completions.addAll(Arrays.asList("chat", "wardenboss"));
         else if (args.length == 2 && args[0].equalsIgnoreCase("chat"))
             completions.addAll(Arrays.asList("global", "team"));
         return completions;
